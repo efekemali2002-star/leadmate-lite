@@ -1,0 +1,155 @@
+%matplotlib inline
+import matplotlib
+# Uncomment the following line if you face backend issues (e.g., on some Windows setups)
+# matplotlib.use("TkAgg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+# -------------------------------
+# Part 1: Define a function to compute a tangent line on data
+# -------------------------------
+def tangent_line_data(x, y, idx):
+    """
+    Compute the tangent line at a point in discrete data.
+    The tangent is computed using the finite difference between
+    point idx-1 and idx (if idx is the last point) or between idx and idx+1.
+    
+    Parameters:
+      x : numpy array of x-values
+      y : numpy array of y-values
+      idx : index at which to compute the tangent
+
+    Returns:
+      x_fit   : x-values for plotting the tangent line (over the data range)
+      y_tan   : y-values of the tangent line
+      m_tan   : computed slope (derivative)
+      x_point : the x-value at the tangent point (used for extrapolation)
+      y_point : the y-value at the tangent point (used for extrapolation)
+    """
+    if idx == len(x) - 1:
+        x1, x2 = x[idx-1], x[idx]
+        y1, y2 = y[idx-1], y[idx]
+    else:
+        x1, x2 = x[idx], x[idx+1]
+        y1, y2 = y[idx], y[idx+1]
+    
+    m_tan = (y2 - y1) / (x2 - x1)
+    x_point = x[idx]
+    y_point = y[idx]
+    
+    x_fit = np.linspace(np.min(x), np.max(x), 200)
+    y_tan = y_point + m_tan * (x_fit - x_point)
+    
+    return x_fit, y_tan, m_tan, x_point, y_point
+
+# -------------------------------
+# Part 2: Input DST Buildup Data
+# -------------------------------
+print("Enter cumulative time values (in hours) separated by space.")
+print("  The BIGGEST value is the total flow time (shut‑in time).")
+print("  The OTHER values are the times at which buildup pressures were recorded.")
+time_input = input("Times (hours): ")
+
+print("\nEnter pressure values (psi) separated by space.")
+print("  The FIRST value is the flowing (bottom‑hole) pressure.")
+print("  The REMAINING values are the buildup pressures (in the same order as the buildup times).")
+pressure_input = input("Pressures (psi): ")
+
+try:
+    times = np.array([float(val) for val in time_input.split()])
+    pressures = np.array([float(val) for val in pressure_input.split()])
+except ValueError:
+    raise ValueError("Please enter valid numerical values separated by spaces.")
+
+if len(pressures) != len(times):
+    raise ValueError("The number of pressure values must equal the number of time values.")
+
+# -------------------------------
+# Part 3: Separate Flow and Buildup Data
+# -------------------------------
+total_flow_time = np.max(times)
+buildup_times = np.delete(times, np.argmax(times))
+if np.any(buildup_times >= total_flow_time):
+    raise ValueError("All buildup measurement times must be less than the total flow time.")
+
+P_wf = pressures[0]
+buildup_pressures = pressures[1:]
+if len(buildup_pressures) != len(buildup_times):
+    raise ValueError("Mismatch: The number of buildup pressures must equal the number of buildup times.")
+
+# -------------------------------
+# Part 4: Enter Flow Rate Data
+# -------------------------------
+t_flow = total_flow_time  # in hours
+q = float(input("\nEnter the flow rate (STB/d): "))
+
+# -------------------------------
+# Part 5: Compute Horner x-values and Prepare Data
+# -------------------------------
+t_flow_min = t_flow * 60.0
+delta_t = total_flow_time - buildup_times
+dt_min = delta_t * 60.0
+x_horner = np.log10((t_flow_min + dt_min) / dt_min)
+
+print("\nHorner x-values (log10((t_flow+Δt)/Δt)):", x_horner)
+print("Buildup pressure values:", buildup_pressures)
+
+# -------------------------------
+# Part 6: Compute the Tangent Line and Convert User Input Time to Horner x-value
+# -------------------------------
+idx = len(x_horner) - 1
+x_fit, y_tan, m_tan, x_tan, y_tan_point = tangent_line_data(x_horner, buildup_pressures, idx)
+
+if m_tan > 0:
+    print("Warning: Computed tangent slope is positive; forcing it to be negative.")
+    m_tan = -abs(m_tan)
+
+t_tangent = float(input("\nEnter the time (in hours) at which the tangent line should intercept the graph: "))
+if t_tangent >= total_flow_time:
+    raise ValueError("The input time must be less than the total flow time.")
+
+dt_min_tangent = (total_flow_time - t_tangent) * 60.0
+x_tangent_user = np.log10((t_flow_min + dt_min_tangent) / dt_min_tangent)
+p_avg = y_tan_point + m_tan * (x_tangent_user - x_tan)
+
+x_min_plot = min(np.min(x_horner), x_tangent_user)
+x_max_plot = max(np.max(x_horner), x_tangent_user)
+x_fit_new = np.linspace(x_min_plot, x_max_plot, 200)
+y_tan_new = y_tan_point + m_tan * (x_fit_new - x_tan)
+
+print("\n--- Tangent-Line Analysis ---")
+print(f"Tangent computed at x = {x_tan:.3f}, p = {y_tan_point:.1f} psi")
+print(f"Tangent slope (m_tan): {m_tan:.3f} psi per log-unit")
+print(f"User input time: {t_tangent:.1f} hours -> Converted Horner x-value: {x_tangent_user:.3f}")
+print(f"Extrapolated average reservoir pressure (p_avg) at x = {x_tangent_user:.3f}: {p_avg:.1f} psi")
+
+# -------------------------------
+# Part 7: Calculate Productivity Index (PI)
+# -------------------------------
+J = q / (p_avg - P_wf)
+if J < 0:
+    J = -J
+
+print(f"\nCalculated Productivity Index (J): {J:.4f} STB/d/psi")
+if J < 0 or J > 10:
+    print(f"Warning: J ({J:.4f} STB/d/psi) is outside the expected range of 0-10.")
+
+# -------------------------------
+# Part 8: Plot the Horner Plot with Tangent-Line Extrapolation
+# -------------------------------
+plt.figure(figsize=(8, 5))
+plt.scatter(x_horner, buildup_pressures, color='blue', label='Buildup Data')
+plt.plot(x_horner, buildup_pressures, 'r-', label='Data Curve')
+plt.plot(x_fit_new, y_tan_new, 'g--', label='Tangent Line')
+plt.axhline(p_avg, color='purple', linestyle=':', label=f'Extrapolated p_avg = {p_avg:.1f} psi')
+plt.xlabel("log10((t_flow + Δt)/Δt)")
+plt.ylabel("Pressure (psi)")
+plt.title("Horner Plot with Tangent-Line Extrapolation")
+plt.legend()
+plt.grid(True)
+plt.gca().invert_yaxis()
+
+plt.savefig("horner_plot.png")
+print("Plot saved as horner_plot.png")
+
+plt.show()
